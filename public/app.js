@@ -351,9 +351,10 @@ function computeAutoSchedule() {
   const active = employees.filter((e) => e.aktif !== false);
   if (active.length === 0) return working;
 
-  // Kapasitas maksimal per shift: normalnya 1 orang, kecuali Shift 2 Sabtu (malam Minggu)
-  // dan Shift 2 Minggu (malam Senin) yang boleh sampai 2 orang.
+  // Kapasitas maksimal per shift: normalnya 1 orang, kecuali Shift 1 Senin & Selasa, Shift 2 Sabtu
+  // dan Shift 2 Minggu yang defaultnya 2 orang.
   const capacity = (dayKey, shiftKey) => {
+    if ((dayKey === "senin" || dayKey === "selasa") && shiftKey === "shift1") return 2;
     if (shiftKey === "shift2" && (dayKey === "sabtu" || dayKey === "minggu")) return 2;
     return 1;
   };
