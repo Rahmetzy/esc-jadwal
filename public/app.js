@@ -33,7 +33,14 @@ const MONTHS_ID = [
 
 // ---------- State ----------
 let currentMonday = getMonday(new Date());
-let employees = []; // {id, nama, aktif}
+const BRANCHES = { yogyakarta: "Yogyakarta", ugm: "UGM" };
+let currentBranch = "yogyakarta";
+try {
+  const saved = localStorage.getItem("esc-branch");
+  if (saved && BRANCHES[saved]) currentBranch = saved;
+} catch (e) {}
+let allEmployees = []; // semua karyawan dari semua cabang
+let employees = []; // karyawan cabang yang lagi dipilih: {id, nama, aktif, cabang}
 let schedule = {};  // {senin: {shift1: [], shift2: []}, ...}
 let unsubSchedule = null;
 let previewResult = null; // computed by auto-assign, applied on demand
@@ -57,6 +64,11 @@ function weekId(monday) {
   const m = String(monday.getMonth() + 1).padStart(2, "0");
   const d = String(monday.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+// Cabang Yogyakarta pakai id lama (tanggal Senin) biar data lama tetap kebaca;
+// cabang lain dikasih awalan, misal "ugm_2026-09-21".
+function scheduleDocId(monday, branch = currentBranch) {
+  return branch === "yogyakarta" ? weekId(monday) : `${branch}_${weekId(monday)}`;
 }
 function formatDayDate(date) {
   return `${date.getDate()} ${MONTHS_ID[date.getMonth()]} ${date.getFullYear()}`;
@@ -108,7 +120,7 @@ function changeWeek(deltaDays) {
 function loadWeek() {
   document.getElementById("weekLabel").textContent = formatWeekLabel(currentMonday);
   if (unsubSchedule) unsubSchedule();
-  const ref = doc(db, "schedules", weekId(currentMonday));
+  const ref = doc(db, "schedules", scheduleDocId(currentMonday));
   unsubSchedule = onSnapshot(ref, (snap) => {
     schedule = snap.exists() ? snap.data() : emptySchedule();
     DAYS.forEach((d) => {
@@ -121,7 +133,7 @@ function loadWeek() {
 }
 
 async function saveScheduleDay(dayKey, shiftKey, names) {
-  const ref = doc(db, "schedules", weekId(currentMonday));
+  const ref = doc(db, "schedules", scheduleDocId(currentMonday));
   const current = schedule[dayKey] || { shift1: [], shift2: [] };
   current[shiftKey] = names;
   schedule[dayKey] = current;
@@ -239,12 +251,17 @@ function closePopover() {
 // ---------- Employees ----------
 function listenEmployees() {
   onSnapshot(collection(db, "employees"), (snap) => {
-    employees = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    employees.sort((a, b) => a.nama.localeCompare(b.nama));
-    renderEmployeeList();
-    renderAutoAssignAll();
-    renderScheduleTable();
+    allEmployees = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    applyBranchFilter();
   });
+}
+
+function applyBranchFilter() {
+  employees = allEmployees.filter((e) => (e.cabang || "yogyakarta") === currentBranch);
+  employees.sort((a, b) => a.nama.localeCompare(b.nama));
+  renderEmployeeList();
+  renderAutoAssignAll();
+  renderScheduleTable();
 }
 
 function renderEmployeeList() {
@@ -280,7 +297,7 @@ document.getElementById("addEmployeeForm").addEventListener("submit", async (e) 
   const input = document.getElementById("newEmployeeName");
   const nama = input.value.trim();
   if (!nama) return;
-  await addDoc(collection(db, "employees"), { nama, aktif: true });
+  await addDoc(collection(db, "employees"), { nama, aktif: true, cabang: currentBranch });
   input.value = "";
   toast(`${nama} ditambahkan`);
 });
@@ -354,6 +371,7 @@ function computeAutoSchedule() {
   // Kapasitas maksimal per shift: normalnya 1 orang, kecuali Shift 1 Senin & Selasa, Shift 2 Sabtu
   // dan Shift 2 Minggu yang defaultnya 2 orang.
   const capacity = (dayKey, shiftKey) => {
+    if (currentBranch !== "yogyakarta") return 1; // cabang lain: semua shift 1 orang
     if ((dayKey === "senin" || dayKey === "selasa") && shiftKey === "shift1") return 2;
     if (shiftKey === "shift2" && (dayKey === "sabtu" || dayKey === "minggu")) return 2;
     return 1;
@@ -410,7 +428,7 @@ function renderAutoPreview() {
 
 document.getElementById("applyBtn").addEventListener("click", async () => {
   if (!previewResult) return;
-  const ref = doc(db, "schedules", weekId(currentMonday));
+  const ref = doc(db, "schedules", scheduleDocId(currentMonday));
   await setDoc(ref, previewResult, { merge: true });
   toast(`Jadwal otomatis diterapkan ke minggu ${formatWeekLabel(currentMonday)}`);
 });
@@ -418,7 +436,7 @@ document.getElementById("applyBtn").addEventListener("click", async () => {
 // ---------- Copy last week's schedule ----------
 document.getElementById("copyLastWeekBtn").addEventListener("click", async () => {
   const prevMonday = addDays(currentMonday, -7);
-  const prevRef = doc(db, "schedules", weekId(prevMonday));
+  const prevRef = doc(db, "schedules", scheduleDocId(prevMonday));
   const prevSnap = await getDoc(prevRef);
   if (!prevSnap.exists()) {
     toast("Jadwal minggu lalu belum ada");
@@ -426,7 +444,7 @@ document.getElementById("copyLastWeekBtn").addEventListener("click", async () =>
   }
   const ok = confirm("Salin jadwal minggu lalu ke minggu ini? Jadwal yang sudah ada di minggu ini akan ditimpa.");
   if (!ok) return;
-  const ref = doc(db, "schedules", weekId(currentMonday));
+  const ref = doc(db, "schedules", scheduleDocId(currentMonday));
   await setDoc(ref, prevSnap.data());
   toast("Jadwal minggu lalu berhasil disalin");
 });
@@ -434,10 +452,13 @@ document.getElementById("copyLastWeekBtn").addEventListener("click", async () =>
 // ---------- Rekap bonus bulanan (cuci sepatu) ----------
 let currentRecapMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 
-function parseWeekId(id) {
-  const m = id.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+function parseScheduleId(id) {
+  const m = id.match(/^(?:([a-z0-9]+)_)?(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return null;
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return {
+    branch: m[1] || "yogyakarta",
+    date: new Date(Number(m[2]), Number(m[3]) - 1, Number(m[4])),
+  };
 }
 
 function formatMonthLabel(d) {
@@ -452,8 +473,9 @@ async function computeMonthlyRecap(year, monthIndex) {
   const counts = {};
   const snap = await getDocs(collection(db, "schedules"));
   snap.forEach((docSnap) => {
-    const weekMonday = parseWeekId(docSnap.id);
-    if (!weekMonday) return;
+    const parsed = parseScheduleId(docSnap.id);
+    if (!parsed || parsed.branch !== currentBranch) return;
+    const weekMonday = parsed.date;
     const data = docSnap.data();
     DAYS.forEach((day, idx) => {
       const date = addDays(weekMonday, idx);
@@ -522,7 +544,7 @@ document.getElementById("exportPdfBtn").addEventListener("click", () => {
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(16);
   pdf.setTextColor(11, 61, 46);
-  pdf.text("JADWAL SHIFT ESC", 40, 46);
+  pdf.text(`JADWAL SHIFT ESC ${BRANCHES[currentBranch].toUpperCase()}`, 40, 46);
 
   pdf.setFontSize(10);
   pdf.setFont("helvetica", "normal");
@@ -549,10 +571,34 @@ document.getElementById("exportPdfBtn").addEventListener("click", () => {
     columnStyles: { 0: { fontStyle: "bold", textColor: [11, 61, 46] } },
   });
 
-  pdf.save(`jadwal-shift-esc-${weekId(currentMonday)}.pdf`);
+  pdf.save(`jadwal-shift-esc-${currentBranch}-${weekId(currentMonday)}.pdf`);
 });
 
 // ---------- Init ----------
+// ---------- Pemilih cabang ----------
+function syncBranchButtons() {
+  document.querySelectorAll(".branch-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.branch === currentBranch);
+  });
+}
+
+function setBranch(branch) {
+  if (!BRANCHES[branch] || branch === currentBranch) return;
+  currentBranch = branch;
+  try { localStorage.setItem("esc-branch", branch); } catch (e) {}
+  closePopover();
+  syncBranchButtons();
+  schedule = emptySchedule();
+  applyBranchFilter();
+  loadWeek();
+  renderRecap();
+}
+
+document.querySelectorAll(".branch-btn").forEach((btn) => {
+  btn.addEventListener("click", () => setBranch(btn.dataset.branch));
+});
+syncBranchButtons();
+
 listenEmployees();
 loadWeek();
 renderRecap();

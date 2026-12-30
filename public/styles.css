@@ -607,3 +607,29 @@ body {
   /* App is intentionally light/glass regardless of system theme,
      matching the ESC brand palette. */
 }
+
+/* Pemilih cabang */
+.branch-switch {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(11, 61, 46, 0.08);
+  border: 1px solid rgba(11, 61, 46, 0.12);
+}
+.branch-btn {
+  border: none;
+  background: transparent;
+  color: var(--green-700);
+  font-family: var(--font-body);
+  font-weight: 600;
+  font-size: 0.76rem;
+  padding: 6px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease;
+}
+.branch-btn.active {
+  background: var(--green-900);
+  color: var(--white);
+}
